@@ -580,10 +580,10 @@ renderSkuTable();
     renderSkuTable();
   }
 
-  function startRecording() {
+    function startRecording() {
     const canvas = document.getElementById('recordingCanvas');
     const stream = canvas.captureStream(30);
-    recordedChunks = [];
+    recordedChunks = new Array();
     try {
       mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1000000 });
     } catch (e) {
@@ -608,7 +608,10 @@ renderSkuTable();
         const blob = new Blob(recordedChunks, { type: 'video/webm' });
         const reader = new FileReader();
         reader.readAsDataURL(blob);
-        reader.onloadend = () => resolve(reader.result.split(',')[1]);
+        reader.onloadend = () => {
+          const parts = reader.result.split(',');
+          resolve(parts.length > 1 ? parts.pop() : null);
+        };
       };
       mediaRecorder.stop();
       isRecording = false;
@@ -620,7 +623,7 @@ renderSkuTable();
   async function finishAndSaveOrder(isForceShortage = false) {
     if (!activeOrder || isSavingOrder) return;
 
-    const missingItems = [];
+    const missingItems = new Array();
     Object.values(activeOrder.items).forEach(item => {
       if (item.scannedQty < item.requiredQty) {
         missingItems.push('- ' + item.barcode + ' (' + item.name + '): Mới quét ' + item.scannedQty + '/' + item.requiredQty);
@@ -653,7 +656,7 @@ renderSkuTable();
     const videoBase64 = await stopRecordingAndGetBase64();
 
     let totalQty = 0;
-    const summaryArr = [];
+    const summaryArr = new Array();
     Object.values(activeOrder.items).forEach(i => {
       totalQty += i.scannedQty;
       summaryArr.push(i.barcode + ' (' + i.scannedQty + '/' + i.requiredQty + ')');
@@ -661,7 +664,7 @@ renderSkuTable();
 
     const finalSummary = overrideNote ? (summaryArr.join(', ') + ' ' + overrideNote) : summaryArr.join(', ');
     const baseReturnNote = document.getElementById('returnNoteInput').value.trim();
-    const finalReturnNote = [baseReturnNote, overrideNote].filter(Boolean).join(' | ');
+    const finalReturnNote = overrideNote ? (baseReturnNote ? baseReturnNote + ' | ' + overrideNote : overrideNote) : baseReturnNote;
     const packerName = document.getElementById('packerName').value.trim();
 
     const payload = {
@@ -750,68 +753,74 @@ renderSkuTable();
     const keyword = document.getElementById('searchHistoryInput').value.toLowerCase();
     const sourceFilter = document.getElementById('filterSourceSelect').value;
     const tbody = document.getElementById('historyTableBody');
-    let html = '';
+    tbody.innerHTML = '';
+
     historyList.filter(row => {
       if (sourceFilter !== 'ALL' && row.source !== sourceFilter) return false;
       return JSON.stringify(row).toLowerCase().includes(keyword);
     }).forEach(row => {
+      const tr = document.createElement('tr');
       const badgeClass = row.source === 'SÀN' ? 'badge-san' : 'badge-kiot';
-      const videoCell = (row.videoUrl && String(row.videoUrl).startsWith('http'))
-        ? '<a href="' + row.videoUrl + '" target="_blank" style="color:#2563eb; font-weight:600;">Xem Video</a>': 'Đang xử lý / Không có';
-html += '' +
-'' + row.time + '' +
-'' + row.source + '' +
-'' + row.tracking + '' +
-'' + row.orderId + '' +
-'' + row.itemsSummary + '' +
-'' + row.packer + '' +
-'' + videoCell + '' +
-'🗑️' +
-'';
-});
-tbody.innerHTML = html;
-}
-async function deleteHistoryRow(time, tracking, orderId) {
-if (!confirm('Xác nhận xóa lịch sử đơn [' + (tracking || orderId) + '] và chuyển video vào thùng rác Drive?')) return;
-try {
-const res = await fetch(API_URL, {
-method: 'POST',
-body: JSON.stringify({ mode: 'DELETE_HISTORY_ITEM', time: time, tracking: tracking, orderId: orderId })
-});
-const data = await res.json();
-if (data.status === 'success') {
-await syncData();
-renderHistoryTable();
-}
-} catch (e) {
-alert('Lỗi kết nối khi xóa dòng!');
-}
-}
-async function clearAllHistory() {
-if (!confirm('⚠️ CẢNH BÁO: Thao tác này sẽ XÓA TOÀN BỘ lịch sử đóng gói và chuyển toàn bộ video vào thùng rác Google Drive!\n\nBạn chắc chắn muốn tiếp tục?')) return;
-try {
-const res = await fetch(API_URL, {
-method: 'POST',
-body: JSON.stringify({ mode: 'CLEAR_HISTORY' })
-});
-const data = await res.json();
-if (data.status === 'success') {
-alert('✅ Đã xóa ' + data.deletedCount + ' đơn lịch sử!');
-await syncData();
-renderHistoryTable();
-}
-} catch (e) {
-alert('Lỗi kết nối khi xóa lịch sử!');
-}
-}
-async function clearOldOrders(target) {
-if (!API_URL) return alert('Chưa cấu hình API URL!');
-const msg = target === 'ALL_RAW'
-? '⚠️ Xóa TOÀN BỘ dữ liệu thô trong sheet DON_SAN và DON_KIOT?'
-: '🧹 Xóa các đơn đã đóng gói xong khỏi sheet DON_SAN và DON_KIOT?';
-if (!confirm(msg)) return;
-try {
-const res = await fetch(API_URL, {
+      const videoHtml = (row.videoUrl && String(row.videoUrl).startsWith('http'))
+        ? '<a href="' + row.videoUrl + '" target="_blank" style="color:#2563eb; font-weight:600;">Xem Video</a>'
+        : '<span style="color:#94a3b8; font-size:12px;">Đang xử lý / Không có</span>';
+
+      tr.innerHTML =
+        '<td>' + row.time + '</td>' +
+        '<td><span class="badge ' + badgeClass + '">' + row.source + '</span></td>' +
+        '<td style="font-family:monospace; font-weight:bold;">' + row.tracking + '</td>' +
+        '<td style="font-family:monospace;">' + row.orderId + '</td>' +
+        '<td>' + row.itemsSummary + '</td>' +
+        '<td>' + row.packer + '</td>' +
+        '<td style="text-align:center;">' + videoHtml + '</td>' +
+        '<td style="text-align:center;"><button type="button" onclick="deleteHistoryRow(\'' + row.time + '\', \'' + row.tracking + '\', \'' + row.orderId + '\')" style="background:none; border:none; color:#dc2626; cursor:pointer; font-weight:bold;">🗑️</button></td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function deleteHistoryRow(time, tracking, orderId) {
+    if (!confirm('Xác nhận xóa lịch sử đơn [' + (tracking || orderId) + '] và chuyển video vào thùng rác Drive?')) return;
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'DELETE_HISTORY_ITEM', time: time, tracking: tracking, orderId: orderId })
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        await syncData();
+        renderHistoryTable();
+      }
+    } catch (e) {
+      alert('Lỗi kết nối khi xóa dòng!');
+    }
+  }
+
+  async function clearAllHistory() {
+    if (!confirm('⚠️ CẢNH BÁO: Thao tác này sẽ XÓA TOÀN BỘ lịch sử đóng gói và chuyển toàn bộ video vào thùng rác Google Drive!\n\nBạn chắc chắn muốn tiếp tục?')) return;
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'CLEAR_HISTORY' })
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        alert('✅ Đã xóa ' + data.deletedCount + ' đơn lịch sử!');
+        await syncData();
+        renderHistoryTable();
+      }
+    } catch (e) {
+      alert('Lỗi kết nối khi xóa lịch sử!');
+    }
+  }
+
+  async function clearOldOrders(target) {
+    if (!API_URL) return alert('Chưa cấu hình API URL!');
+    const msg = target === 'ALL_RAW'
+      ? '⚠️ Xóa TOÀN BỘ dữ liệu thô trong sheet DON_SAN và DON_KIOT?'
+      : '🧹 Xóa các đơn đã đóng gói xong khỏi sheet DON_SAN và DON_KIOT?';
+    if (!confirm(msg)) return;
+    try {
+      const res = await fetch(API_URL, {
 method: 'POST',
 body: JSON.stringify({ mode: 'CLEAR_ORDERS', target: target })
 });
@@ -851,7 +860,8 @@ osc.stop(ctx.currentTime + 0.1);
 function playSirenAlert() {
 try {
 const ctx = getAudioCtx();
-[0, 0.22, 0.44].forEach(delay => {
+const delays = new Array(0, 0.22, 0.44);
+delays.forEach(delay => {
 const osc = ctx.createOscillator();
 const gain = ctx.createGain();
 osc.connect(gain);
