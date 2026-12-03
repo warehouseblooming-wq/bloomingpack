@@ -14,7 +14,7 @@
     .brand-title h1 { font-size: 16px; font-weight: 700; }
     .brand-title p { font-size: 11px; color: #94a3b8; }
     nav { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
-    .nav-btn { width: 100%; text-align: left; padding: 10px 14px; border: none; border-radius: 8px; background: transparent; color: #cbd5e1; font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 10px; transition: 0.2s; }
+    .nav-btn { width: 100%; text-align: left; padding: 10px 14px; border: none; border-radius: 8px; background: transparent; color: #cbd5e1; font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 10px; transition: 0.15s; }
     .nav-btn:hover { background: #1e293b; color: #fff; }
     .nav-btn.active { background: #2563eb; color: #fff; font-weight: 600; }
     .sidebar-footer { padding: 16px; border-top: 1px solid #1e293b; background: #020617; font-size: 12px; }
@@ -37,7 +37,7 @@
     .scan-row { display: flex; gap: 10px; }
     .scan-input { flex: 1; padding: 12px 16px; font-size: 16px; font-family: monospace; font-weight: bold; border: 2px solid #2563eb; border-radius: 8px; background: #f8fafc; outline: none; }
     .scan-input:focus { background: #fff; }
-    .btn { padding: 10px 16px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+    .btn { padding: 10px 16px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s; }
     .btn-gray { background: #e2e8f0; color: #475569; }
     .btn-gray:hover { background: #cbd5e1; }
     .btn-blue { background: #2563eb; color: #fff; }
@@ -164,8 +164,8 @@
           </div>
 
           <div class="table-footer">
-            <span style="font-size:12px; color:#64748b;">Hoặc quét lại mã vận đơn để hoàn tất</span>
-            <button type="button" id="btnFinishOrder" onclick="finishAndSaveOrder()" disabled class="btn btn-green">✅ Hoàn Thành & Lưu Video</button>
+            <button type="button" onclick="finishAndSaveOrder(true)" class="btn btn-red" style="font-size:12px;">⚠️ Lưu Thiếu (Cần PIN)</button>
+            <button type="button" id="btnFinishOrder" onclick="finishAndSaveOrder(false)" disabled class="btn btn-green">✅ Hoàn Thành & Lưu Video</button>
           </div>
         </div>
       </div>
@@ -184,8 +184,8 @@
             <canvas id="recordingCanvas"></canvas>
           </div>
           <div class="cam-bot">
-            <span>720p HD (Nén WebM)</span>
-            <span>Watermark: Tự động đóng dấu</span>
+            <span>720p HD (30fps)</span>
+            <span>Lưu ngầm không độ trễ</span>
           </div>
         </div>
 
@@ -193,7 +193,7 @@
           <strong style="color:#0f172a; display:block; margin-bottom:6px;">HƯỚNG DẪN THAO TÁC NHANH:</strong>
           <div>• <strong>Bước 1:</strong> Quét mã vận đơn -> Camera tự động bật ghi hình.</div>
           <div>• <strong>Bước 2:</strong> Quét mã vạch từng món hàng. Nếu đơn sỉ số lượng lớn, bấm nút <strong>Nhập SL</strong>.</div>
-          <div>• <strong>Bước 3:</strong> Đủ hàng (màu xanh) -> Quét lại mã vận đơn hoặc bấm <strong>Hoàn Thành</strong> để lưu lên Drive.</div>
+          <div>• <strong>Bước 3:</strong> Đủ hàng (màu xanh) -> Quét lại mã vận đơn (hoặc <strong>DONE</strong>) để lưu ngầm và quét tiếp đơn mới ngay lập tức.</div>
         </div>
       </div>
     </div>
@@ -248,7 +248,7 @@
       </div>
 
       <div class="card" style="max-width:600px; display:flex; flex-direction:column; gap:14px;">
-        <h3 style="font-size:16px;">2. Dọn dẹp dữ liệu đơn hàng thô (DON_SAN & DON_KIOT)</h3>
+        <h3 style="font-size:16px; color:#b91c1c;">2. Dọn dẹp dữ liệu đơn hàng thô (DON_SAN & DON_KIOT)</h3>
         <p style="font-size:13px; color:#64748b;">Giúp làm nhẹ file Google Sheets sau mỗi ca/ngày làm việc mà không làm mất lịch sử video đã đóng gói.</p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button type="button" onclick="clearOldOrders('PACKED_ONLY')" class="btn btn-gray">🧹 Chỉ xóa các đơn đã đóng gói xong</button>
@@ -270,6 +270,7 @@
     </div>
   </div>
 <script>
+  const MANAGER_PIN = '1234';
   let API_URL = localStorage.getItem('SWIFTPACK_API_URL') || '';
   let currentMode = 'PACK';
   let ordersDB = {};
@@ -277,6 +278,8 @@
   let historyList = [];
   let activeOrder = null;
   let bulkTargetBarcode = null;
+  let isSavingOrder = false;
+  let uploadQueueCount = 0;
 
   let mediaStream = null;
   let mediaRecorder = null;
@@ -285,6 +288,17 @@
   let recordStartTime = null;
   let timerInterval = null;
   let isCanvasLoopRunning = false;
+
+  let sharedAudioCtx = null;
+  function getAudioCtx() {
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume();
+    }
+    return sharedAudioCtx;
+  }
 
   window.onload = async function() {
     document.getElementById('apiUrlInput').value = API_URL;
@@ -342,7 +356,7 @@
   async function syncData() {
     if (!API_URL) return alert('Vui lòng nhập Web App URL trong mục Cấu Hình!');
     const statusEl = document.getElementById('syncStatus');
-    statusEl.innerText = '🔵 Đang tải...';
+    if (uploadQueueCount === 0) statusEl.innerText = '🔵 Đang tải...';
     try {
       const res = await fetch(API_URL);
       const data = await res.json();
@@ -354,7 +368,7 @@
         const packedCount = Object.keys(packedOrdersDB).length;
         document.getElementById('pendingCount').innerText = Math.max(0, totalOrders - packedCount);
         document.getElementById('packedCount').innerText = historyList.length;
-        statusEl.innerText = '🟢 Đã đồng bộ';
+        updateUploadStatus();
       }
     } catch (err) {
       statusEl.innerText = '🔴 Lỗi kết nối';
@@ -441,14 +455,14 @@
   function handleBarcodeScan(code) {
     if (!activeOrder) {
       if (currentMode === 'PACK' && packedOrdersDB[code]) {
-        playBeep('error');
+        playSirenAlert();
         const old = packedOrdersDB[code];
         const overwrite = confirm('⚠️ CẢNH BÁO TRÙNG ĐƠN!\nĐơn [' + code + '] đã được đóng lúc ' + old.time + ' bởi ' + old.packer + '.\n\nNhấn OK nếu muốn quay đè video mới, nhấn Cancel để bỏ qua.');
         if (!overwrite) return;
       }
       const found = ordersDB[code];
       if (!found) {
-        playBeep('error');
+        playSirenAlert();
         alert('❌ Không tìm thấy đơn hàng hoặc mã vận đơn: [' + code + ']');
         return;
       }
@@ -472,41 +486,67 @@
     }
 
     if (code === activeOrder.scanKey || code === activeOrder.tracking || code.toUpperCase() === 'DONE') {
-      finishAndSaveOrder();
+      const isComplete = Object.values(activeOrder.items).every(i => i.scannedQty === i.requiredQty);
+      if (currentMode === 'PACK' && !isComplete) {
+        playSirenAlert();
+        alert('🚨 CHƯA ĐỦ HÀNG!\nKhông thể dùng lệnh DONE khi đơn hàng chưa quét đủ 100% sản phẩm.');
+        return;
+      }
+      finishAndSaveOrder(false);
       return;
     }
 
     const item = activeOrder.items[code];
     if (!item) {
-      playBeep('error');
-      alert('🚨 SAI SẢN PHẨM!\nMã [' + code + '] KHÔNG CÓ trong đơn hàng này!');
+      playSirenAlert();
+      alert('🚨 SAI SẢN PHẨM!\nMã [' + code + '] KHÔNG CÓ trong đơn hàng này! Vui lòng bỏ ra ngoài.');
       return;
     }
-    if (currentMode === 'PACK' && item.scannedQty >= item.requiredQty) {
-      playBeep('error');
-      alert('⚠️ THỪA SỐ LƯỢNG!\nSản phẩm [' + item.name + '] đã quét đủ ' + item.requiredQty + ' cái!');
+    if (item.scannedQty >= item.requiredQty) {
+      playSirenAlert();
+      alert('⛔ DƯ SỐ LƯỢNG!\nSản phẩm [' + item.name + '] đã quét đủ ' + item.requiredQty + '/' + item.requiredQty + ' cái!');
       return;
     }
+
     item.scannedQty += 1;
     playBeep('success');
-    renderSkuTable();
-  }
+
+    const qtyCell = document.getElementById('qty-' + code);
+    const rowEl = document.getElementById('row-' + code);
+    if (qtyCell && rowEl) {
+      qtyCell.innerText = item.scannedQty;
+      if (item.scannedQty === item.requiredQty) {
+        rowEl.classList.add('done');
+        qtyCell.style.color = '#059669';
+      }
+const allMatched = Object.values(activeOrder.items).every(i => i.scannedQty === i.requiredQty);
+document.getElementById('btnFinishOrder').disabled = !(currentMode === 'RETURN' ? true : allMatched);
+} else {
+renderSkuTable();
+}
+}
+---
+
+### PHẦN 5/5: Mã JavaScript (Quay 30fps, Lưu ngầm Background Upload, PIN & Xóa dữ liệu)
+```html
   function renderSkuTable() {
     const tbody = document.getElementById('skuTableBody');
-    tbody.innerHTML = '';
+    let html = '';
     let allMatched = true;
     Object.values(activeOrder.items).forEach(item => {
       const isDone = item.scannedQty === item.requiredQty;
       if (!isDone) allMatched = false;
       const giftTag = item.isGift ? ' <strong style="color:#db2777;">[QUÀ TẶNG]</strong>' : '';
-      tbody.innerHTML += '<tr class="' + (isDone ? 'done' : '') + '">' +
+      const comboTag = item.isCombo ? ' <strong style="color:#7c3aed;">[COMBO]</strong>' : '';
+      html += '<tr id="row-' + item.barcode + '" class="' + (isDone ? 'done' : '') + '">' +
         '<td style="font-family:monospace; font-weight:bold;">' + item.barcode + '</td>' +
-        '<td>' + item.name + giftTag + '</td>' +
+        '<td>' + item.name + comboTag + giftTag + '</td>' +
         '<td style="text-align:center; font-weight:bold; font-size:15px;">' + item.requiredQty + '</td>' +
-        '<td style="text-align:center; font-weight:bold; font-size:15px; color:' + (isDone ? '#059669' : '#2563eb') + ';">' + item.scannedQty + '</td>' +
+        '<td id="qty-' + item.barcode + '" style="text-align:center; font-weight:bold; font-size:15px; color:' + (isDone ? '#059669' : '#2563eb') + ';">' + item.scannedQty + '</td>' +
         '<td style="text-align:right;"><button type="button" onclick="openBulkModal(\'' + item.barcode + '\')" class="btn btn-gray" style="padding:4px 10px; font-size:12px;">Nhập SL</button></td>' +
         '</tr>';
     });
+    tbody.innerHTML = html;
     document.getElementById('btnFinishOrder').disabled = !(currentMode === 'RETURN' ? true : allMatched);
   }
 
@@ -530,7 +570,10 @@
     const val = parseInt(document.getElementById('bulkQtyInput').value, 10);
     const item = activeOrder.items[bulkTargetBarcode];
     if (isNaN(val) || val < 0) return alert('Số lượng không hợp lệ!');
-    if (currentMode === 'PACK' && val > item.requiredQty) return alert('Vượt quá số lượng yêu cầu!');
+    if (val > item.requiredQty) {
+      playSirenAlert();
+      return alert('⛔ Không được nhập vượt quá số lượng yêu cầu (' + item.requiredQty + ')!');
+    }
     item.scannedQty = val;
     playBeep('success');
     closeBulkModal();
@@ -539,10 +582,10 @@
 
   function startRecording() {
     const canvas = document.getElementById('recordingCanvas');
-    const stream = canvas.captureStream(24);
+    const stream = canvas.captureStream(30);
     recordedChunks = [];
     try {
-      mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 800000 });
+      mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1000000 });
     } catch (e) {
       mediaRecorder = new MediaRecorder(stream);
     }
@@ -571,47 +614,41 @@
       isRecording = false;
       clearInterval(timerInterval);
       document.getElementById('recIndicator').classList.remove('rec');
-      document.getElementById('recStatusText').innerText = 'Đang lưu video...';
     });
   }
 
-    async function finishAndSaveOrder() {
-    if (!activeOrder) return;
+  async function finishAndSaveOrder(isForceShortage = false) {
+    if (!activeOrder || isSavingOrder) return;
 
-    // 1. KIỂM TRA ĐỐI CHIẾU ĐỦ SKU VÀ SỐ LƯỢNG TRƯỚC KHI LƯU
     const missingItems = [];
     Object.values(activeOrder.items).forEach(item => {
       if (item.scannedQty < item.requiredQty) {
-        missingItems.push(`- ${item.barcode} (${item.name}): Mới quét ${item.scannedQty}/${item.requiredQty}`);
+        missingItems.push('- ' + item.barcode + ' (' + item.name + '): Mới quét ' + item.scannedQty + '/' + item.requiredQty);
       }
     });
 
     let overrideNote = '';
-    if (missingItems.length > 0) {
-      // Phát âm thanh còi hú cảnh báo liên tục
-      playSirenAlert();
-      
-      const warningMsg = 
-        `🚨 CẢNH BÁO: ĐƠN HÀNG CHƯA ĐỦ SẢN PHẨM / SỐ LƯỢNG!\n\n` +
-        `Danh sách còn thiếu:\n${missingItems.join('\n')}\n\n` +
-        `Nếu bạn BẮT BUỘC muốn lưu đơn thiếu này, vui lòng nhập LÝ DO XÁC NHẬN vào ô bên dưới (hoặc bấm Cancel để quay lại quét tiếp):`;
-
-      const reason = prompt(warningMsg);
-      
-      // Nếu bấm Cancel hoặc không nhập lý do -> Chặn tuyệt đối, không cho lưu
-      if (reason === null) return;
-      if (reason.trim() === '') {
-        alert('❌ Bắt buộc phải nhập lý do ghi chú mới được phép lưu đơn thiếu hàng!');
+    if (currentMode === 'PACK' && missingItems.length > 0) {
+      if (!isForceShortage) {
+        playSirenAlert();
+        alert('🚨 ĐƠN HÀNG ĐANG THIẾU SẢN PHẨM!\n\n' + missingItems.join('\n') + '\n\nVui lòng quét đủ hàng hoặc bấm nút [⚠️ Lưu Thiếu (Cần PIN)].');
         return;
       }
-      overrideNote = `[XÁC NHẬN LƯU THIẾU: ${reason.trim()}]`;
+      playSirenAlert();
+      const pin = prompt('🔐 YÊU CẦU MÃ PIN QUẢN LÝ để duyệt xuất thiếu đơn này:\n\n' + missingItems.join('\n'));
+      if (pin !== MANAGER_PIN) {
+        alert('❌ Sai mã PIN Quản lý! Hệ thống từ chối lưu đơn thiếu.');
+        return;
+      }
+      const reason = prompt('📝 Nhập lý do xuất thiếu & hướng xử lý:');
+      if (!reason || reason.trim() === '') {
+        alert('❌ Bắt buộc phải có ghi chú lý do mới được lưu!');
+        return;
+      }
+      overrideNote = '[DUYỆT XUẤT THIẾU: ' + reason.trim() + ']';
     }
 
-    // 2. TIẾN HÀNH DỪNG CAMERA & LƯU DỮ LIỆU
-    const btn = document.getElementById('btnFinishOrder');
-    btn.disabled = true;
-    btn.innerText = '⏳ Đang tải video lên Drive...';
-
+    isSavingOrder = true;
     const durationSec = Math.floor((Date.now() - recordStartTime) / 1000);
     const videoBase64 = await stopRecordingAndGetBase64();
 
@@ -619,13 +656,13 @@
     const summaryArr = [];
     Object.values(activeOrder.items).forEach(i => {
       totalQty += i.scannedQty;
-      summaryArr.push(`${i.barcode} (${i.scannedQty}/${i.requiredQty})`);
+      summaryArr.push(i.barcode + ' (' + i.scannedQty + '/' + i.requiredQty + ')');
     });
 
-    // Gắn kèm ghi chú xác nhận lưu thiếu vào chi tiết đơn & ghi chú
-    const finalSummary = overrideNote ? `${summaryArr.join(', ')} ${overrideNote}` : summaryArr.join(', ');
+    const finalSummary = overrideNote ? (summaryArr.join(', ') + ' ' + overrideNote) : summaryArr.join(', ');
     const baseReturnNote = document.getElementById('returnNoteInput').value.trim();
     const finalReturnNote = [baseReturnNote, overrideNote].filter(Boolean).join(' | ');
+    const packerName = document.getElementById('packerName').value.trim();
 
     const payload = {
       mode: currentMode,
@@ -635,50 +672,61 @@
       orderId: activeOrder.orderId,
       itemsSummary: finalSummary,
       totalQty: totalQty,
-      packer: document.getElementById('packerName').value.trim(),
+      packer: packerName,
       duration: durationSec,
       returnStatus: document.getElementById('returnStatusSelect').value,
       returnNote: finalReturnNote,
       videoBase64: videoBase64
     };
 
-    try {
-      const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) });
-      const result = await res.json();
-      if (result.status === 'success') {
-        playBeep('success');
-        packedOrdersDB[activeOrder.scanKey] = { time: result.time, packer: payload.packer };
-        resetCurrentOrder();
-        syncData();
-      } else {
-        alert('Lỗi lưu dữ liệu: ' + result.message);
-      }
-    } catch (err) {
-      alert('Lỗi mạng khi đẩy video!');
-    } finally {
-      btn.innerText = '✅ Hoàn Thành & Lưu Video';
-      document.getElementById('recStatusText').innerText = 'Camera chờ';
-      document.getElementById('recTimer').innerText = '00:00';
-    }
+    const nowTimeStr = new Date().toLocaleString('vi-VN');
+    packedOrdersDB[activeOrder.scanKey] = { time: nowTimeStr, packer: packerName };
+    const newHistoryItem = {
+      time: nowTimeStr,
+      source: activeOrder.source,
+      tracking: activeOrder.tracking,
+      orderId: activeOrder.orderId,
+      itemsSummary: finalSummary,
+      totalQty: totalQty,
+      packer: packerName,
+      duration: durationSec,
+      videoUrl: ''
+    };
+    historyList.unshift(newHistoryItem);
+    document.getElementById('packedCount').innerText = historyList.length;
+    const pendingEl = document.getElementById('pendingCount');
+    pendingEl.innerText = Math.max(0, parseInt(pendingEl.innerText || '0', 10) - 1);
+
+    playBeep('success');
+    resetCurrentOrder();
+    isSavingOrder = false;
+
+    uploadQueueCount++;
+    updateUploadStatus();
+    fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) })
+      .then(res => res.json())
+      .then(result => {
+        if (result.status === 'success') {
+          newHistoryItem.videoUrl = result.videoUrl;
+          newHistoryItem.time = result.time;
+        } else {
+          alert('⚠️ Lỗi lưu ngầm đơn [' + payload.scanKey + ']: ' + result.message);
+        }
+      })
+      .catch(() => alert('⚠️ Mất mạng khi đẩy video đơn [' + payload.scanKey + ']!'))
+      .finally(() => {
+        uploadQueueCount--;
+        updateUploadStatus();
+      });
   }
 
-  // ÂM THANH CÒI HÚ CẢNH BÁO KHI THIẾU HÀNG / SAI MÃ
-  function playSirenAlert() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.25, 0.5].forEach(delay => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(650, ctx.currentTime + delay);
-        osc.frequency.linearRampToValueAtTime(950, ctx.currentTime + delay + 0.18);
-        gain.gain.setValueAtTime(0.35, ctx.currentTime + delay);
-        osc.start(ctx.currentTime + delay);
-        osc.stop(ctx.currentTime + delay + 0.2);
-      });
-    } catch (e) {}
+  function updateUploadStatus() {
+    const statusEl = document.getElementById('syncStatus');
+    if (uploadQueueCount > 0) {
+      statusEl.innerText = '⏳ Đang lưu ' + uploadQueueCount + ' video...';
+    } else {
+      statusEl.innerText = '🟢 Đã đồng bộ';
+    }
   }
 
   function resetCurrentOrder() {
@@ -702,76 +750,77 @@
     const keyword = document.getElementById('searchHistoryInput').value.toLowerCase();
     const sourceFilter = document.getElementById('filterSourceSelect').value;
     const tbody = document.getElementById('historyTableBody');
-    tbody.innerHTML = '';
+    let html = '';
     historyList.filter(row => {
       if (sourceFilter !== 'ALL' && row.source !== sourceFilter) return false;
       return JSON.stringify(row).toLowerCase().includes(keyword);
     }).forEach(row => {
-      tbody.innerHTML += '<tr>' +
-        '<td>' + row.time + '</td>' +
-        '<td><span class="badge ' + (row.source === 'SÀN' ? 'badge-san' : 'badge-kiot') + '">' + row.source + '</span></td>' +
-        '<td style="font-family:monospace; font-weight:bold;">' + row.tracking + '</td>' +
-        '<td style="font-family:monospace;">' + row.orderId + '</td>' +
-        '<td>' + row.itemsSummary + '</td>' +
-        '<td>' + row.packer + '</td>' +
-        '<td style="text-align:center;"><a href="' + row.videoUrl + '" target="_blank" style="color:#2563eb; font-weight:600;">Xem Video</a></td>' +
-        '<td style="text-align:center;"><button type="button" onclick="deleteHistoryRow(\'' + row.time + '\', \'' + row.tracking + '\', \'' + row.orderId + '\')" style="background:none; border:none; color:#dc2626; cursor:pointer; font-weight:bold;">🗑️</button></td>' +
-        '</tr>';
-    });
-  }
-
-  async function deleteHistoryRow(time, tracking, orderId) {
-    if (!confirm('Xác nhận xóa lịch sử đơn [' + (tracking || orderId) + '] và chuyển video vào thùng rác Drive?')) return;
-    try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        body: JSON.stringify({ mode: 'DELETE_HISTORY_ITEM', time: time, tracking: tracking, orderId: orderId })
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        await syncData();
-        renderHistoryTable();
-      }
-    } catch (e) {
-      alert('Lỗi kết nối khi xóa dòng!');
-    }
-  }
-
-  async function clearAllHistory() {
-    if (!confirm('⚠️ CẢNH BÁO: Thao tác này sẽ XÓA TOÀN BỘ lịch sử đóng gói và chuyển toàn bộ video vào thùng rác Google Drive!\n\nBạn chắc chắn muốn tiếp tục?')) return;
-    try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        body: JSON.stringify({ mode: 'CLEAR_HISTORY' })
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        alert('✅ Đã xóa ' + data.deletedCount + ' đơn lịch sử!');
-        await syncData();
-        renderHistoryTable();
-      }
-    } catch (e) {
-      alert('Lỗi kết nối khi xóa lịch sử!');
-    }
-  }
-
-  async function clearOldOrders(target) {
-    if (!API_URL) return alert('Chưa cấu hình API URL!');
-    const msg = target === 'ALL_RAW' 
-      ? '⚠️ Xóa TOÀN BỘ dữ liệu thô trong sheet DON_SAN và DON_KIOT?' 
-      : '🧹 Xóa các đơn đã đóng gói xong khỏi sheet DON_SAN và DON_KIOT?';
-    if (!confirm(msg)) return;
-    try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        body: JSON.stringify({ mode: 'CLEAR_ORDERS', target: target })
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        alert('✅ Đã dọn dẹp xong ' + data.deletedCount + ' dòng dữ liệu!');
-        syncData();
-      }
-    } catch (e) {
+      const badgeClass = row.source === 'SÀN' ? 'badge-san' : 'badge-kiot';
+      const videoCell = (row.videoUrl && String(row.videoUrl).startsWith('http'))
+        ? '<a href="' + row.videoUrl + '" target="_blank" style="color:#2563eb; font-weight:600;">Xem Video</a>': 'Đang xử lý / Không có';
+html += '' +
+'' + row.time + '' +
+'' + row.source + '' +
+'' + row.tracking + '' +
+'' + row.orderId + '' +
+'' + row.itemsSummary + '' +
+'' + row.packer + '' +
+'' + videoCell + '' +
+'🗑️' +
+'';
+});
+tbody.innerHTML = html;
+}
+async function deleteHistoryRow(time, tracking, orderId) {
+if (!confirm('Xác nhận xóa lịch sử đơn [' + (tracking || orderId) + '] và chuyển video vào thùng rác Drive?')) return;
+try {
+const res = await fetch(API_URL, {
+method: 'POST',
+body: JSON.stringify({ mode: 'DELETE_HISTORY_ITEM', time: time, tracking: tracking, orderId: orderId })
+});
+const data = await res.json();
+if (data.status === 'success') {
+await syncData();
+renderHistoryTable();
+}
+} catch (e) {
+alert('Lỗi kết nối khi xóa dòng!');
+}
+}
+async function clearAllHistory() {
+if (!confirm('⚠️ CẢNH BÁO: Thao tác này sẽ XÓA TOÀN BỘ lịch sử đóng gói và chuyển toàn bộ video vào thùng rác Google Drive!\n\nBạn chắc chắn muốn tiếp tục?')) return;
+try {
+const res = await fetch(API_URL, {
+method: 'POST',
+body: JSON.stringify({ mode: 'CLEAR_HISTORY' })
+});
+const data = await res.json();
+if (data.status === 'success') {
+alert('✅ Đã xóa ' + data.deletedCount + ' đơn lịch sử!');
+await syncData();
+renderHistoryTable();
+}
+} catch (e) {
+alert('Lỗi kết nối khi xóa lịch sử!');
+}
+}
+async function clearOldOrders(target) {
+if (!API_URL) return alert('Chưa cấu hình API URL!');
+const msg = target === 'ALL_RAW'
+? '⚠️ Xóa TOÀN BỘ dữ liệu thô trong sheet DON_SAN và DON_KIOT?'
+: '🧹 Xóa các đơn đã đóng gói xong khỏi sheet DON_SAN và DON_KIOT?';
+if (!confirm(msg)) return;
+try {
+const res = await fetch(API_URL, {
+method: 'POST',
+body: JSON.stringify({ mode: 'CLEAR_ORDERS', target: target })
+});
+const data = await res.json();
+if (data.status === 'success') {
+alert('✅ Đã dọn dẹp xong ' + data.deletedCount + ' dòng dữ liệu!');
+syncData();
+}
+} catch (e) {
 alert('Lỗi kết nối khi xóa dữ liệu đơn hàng!');
 }
 }
@@ -788,18 +837,31 @@ link.click();
 }
 function playBeep(type) {
 try {
-const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const ctx = getAudioCtx();
 const osc = ctx.createOscillator();
 const gain = ctx.createGain();
 osc.connect(gain);
 gain.connect(ctx.destination);
-osc.frequency.value = type === 'success' ? 880 : (type === 'warning' ? 520 : 220);
+osc.frequency.value = type === 'success' ? 880 : 520;
 gain.gain.setValueAtTime(0.15, ctx.currentTime);
 osc.start();
-osc.stop(ctx.currentTime + 0.15);
+osc.stop(ctx.currentTime + 0.1);
 } catch (e) {}
 }
-</script>
-</body>
-</html>
-
+function playSirenAlert() {
+try {
+const ctx = getAudioCtx();
+[0, 0.22, 0.44].forEach(delay => {
+const osc = ctx.createOscillator();
+const gain = ctx.createGain();
+osc.connect(gain);
+gain.connect(ctx.destination);
+osc.type = 'sawtooth';
+osc.frequency.setValueAtTime(650, ctx.currentTime + delay);
+osc.frequency.linearRampToValueAtTime(950, ctx.currentTime + delay + 0.16);
+gain.gain.setValueAtTime(0.3, ctx.currentTime + delay);
+osc.start(ctx.currentTime + delay);
+osc.stop(ctx.currentTime + delay + 0.18);
+});
+} catch (e) {}
+}
