@@ -575,33 +575,73 @@
     });
   }
 
-  async function finishAndSaveOrder() {
+    async function finishAndSaveOrder() {
     if (!activeOrder) return;
+
+    // 1. KIỂM TRA ĐỐI CHIẾU ĐỦ SKU VÀ SỐ LƯỢNG TRƯỚC KHI LƯU
+    const missingItems = [];
+    Object.values(activeOrder.items).forEach(item => {
+      if (item.scannedQty < item.requiredQty) {
+        missingItems.push(`- ${item.barcode} (${item.name}): Mới quét ${item.scannedQty}/${item.requiredQty}`);
+      }
+    });
+
+    let overrideNote = '';
+    if (missingItems.length > 0) {
+      // Phát âm thanh còi hú cảnh báo liên tục
+      playSirenAlert();
+      
+      const warningMsg = 
+        `🚨 CẢNH BÁO: ĐƠN HÀNG CHƯA ĐỦ SẢN PHẨM / SỐ LƯỢNG!\n\n` +
+        `Danh sách còn thiếu:\n${missingItems.join('\n')}\n\n` +
+        `Nếu bạn BẮT BUỘC muốn lưu đơn thiếu này, vui lòng nhập LÝ DO XÁC NHẬN vào ô bên dưới (hoặc bấm Cancel để quay lại quét tiếp):`;
+
+      const reason = prompt(warningMsg);
+      
+      // Nếu bấm Cancel hoặc không nhập lý do -> Chặn tuyệt đối, không cho lưu
+      if (reason === null) return;
+      if (reason.trim() === '') {
+        alert('❌ Bắt buộc phải nhập lý do ghi chú mới được phép lưu đơn thiếu hàng!');
+        return;
+      }
+      overrideNote = `[XÁC NHẬN LƯU THIẾU: ${reason.trim()}]`;
+    }
+
+    // 2. TIẾN HÀNH DỪNG CAMERA & LƯU DỮ LIỆU
     const btn = document.getElementById('btnFinishOrder');
     btn.disabled = true;
     btn.innerText = '⏳ Đang tải video lên Drive...';
+
     const durationSec = Math.floor((Date.now() - recordStartTime) / 1000);
     const videoBase64 = await stopRecordingAndGetBase64();
+
     let totalQty = 0;
     const summaryArr = [];
     Object.values(activeOrder.items).forEach(i => {
       totalQty += i.scannedQty;
-      summaryArr.push(i.barcode + ' (x' + i.scannedQty + ')');
+      summaryArr.push(`${i.barcode} (${i.scannedQty}/${i.requiredQty})`);
     });
+
+    // Gắn kèm ghi chú xác nhận lưu thiếu vào chi tiết đơn & ghi chú
+    const finalSummary = overrideNote ? `${summaryArr.join(', ')} ${overrideNote}` : summaryArr.join(', ');
+    const baseReturnNote = document.getElementById('returnNoteInput').value.trim();
+    const finalReturnNote = [baseReturnNote, overrideNote].filter(Boolean).join(' | ');
+
     const payload = {
       mode: currentMode,
       source: activeOrder.source,
       scanKey: activeOrder.scanKey,
       tracking: activeOrder.tracking,
       orderId: activeOrder.orderId,
-      itemsSummary: summaryArr.join(', '),
+      itemsSummary: finalSummary,
       totalQty: totalQty,
       packer: document.getElementById('packerName').value.trim(),
       duration: durationSec,
       returnStatus: document.getElementById('returnStatusSelect').value,
-      returnNote: document.getElementById('returnNoteInput').value.trim(),
+      returnNote: finalReturnNote,
       videoBase64: videoBase64
     };
+
     try {
       const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) });
       const result = await res.json();
@@ -620,6 +660,25 @@
       document.getElementById('recStatusText').innerText = 'Camera chờ';
       document.getElementById('recTimer').innerText = '00:00';
     }
+  }
+
+  // ÂM THANH CÒI HÚ CẢNH BÁO KHI THIẾU HÀNG / SAI MÃ
+  function playSirenAlert() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.25, 0.5].forEach(delay => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(650, ctx.currentTime + delay);
+        osc.frequency.linearRampToValueAtTime(950, ctx.currentTime + delay + 0.18);
+        gain.gain.setValueAtTime(0.35, ctx.currentTime + delay);
+        osc.start(ctx.currentTime + delay);
+        osc.stop(ctx.currentTime + delay + 0.2);
+      });
+    } catch (e) {}
   }
 
   function resetCurrentOrder() {
