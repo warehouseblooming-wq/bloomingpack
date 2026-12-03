@@ -275,7 +275,7 @@
   let currentMode = 'PACK';
   let ordersDB = {};
   let packedOrdersDB = {};
-  let historyList = [];
+  let historyList = new Array();
   let activeOrder = null;
   let bulkTargetBarcode = null;
   let isSavingOrder = false;
@@ -283,7 +283,7 @@
 
   let mediaStream = null;
   let mediaRecorder = null;
-  let recordedChunks = [];
+  let recordedChunks = new Array();
   let isRecording = false;
   let recordStartTime = null;
   let timerInterval = null;
@@ -609,9 +609,10 @@ renderSkuTable();
         const reader = new FileReader();
         reader.readAsDataURL(blob);
         reader.onloadend = () => {
-          const parts = reader.result.split(',');
-          resolve(parts.length > 1 ? parts.pop() : null);
-        };
+  const parts = reader.result.split(',');
+  resolve(parts.length > 1 ? parts.pop() : null);
+};
+
       };
       mediaRecorder.stop();
       isRecording = false;
