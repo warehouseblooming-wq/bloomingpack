@@ -363,7 +363,7 @@
       if (data.status === 'success') {
         ordersDB = data.orders || {};
         packedOrdersDB = data.packedOrders || {};
-        historyList = data.history || [];
+        historyList = data.history || new Array();
         const totalOrders = Object.keys(ordersDB).length;
         const packedCount = Object.keys(packedOrdersDB).length;
         document.getElementById('pendingCount').innerText = Math.max(0, totalOrders - packedCount);
@@ -451,19 +451,17 @@
       console.error('Lỗi khởi động Camera:', err);
     }
   }
-
   function handleBarcodeScan(code) {
     if (!activeOrder) {
-      if (currentMode === 'PACK' && packedOrdersDB[code]) {
+      if (currentMode === 'PACK' && packedOrdersDB.hasOwnProperty(code)) {
         playSirenAlert();
-        const old = packedOrdersDB[code];
-        const overwrite = confirm('⚠️ CẢNH BÁO TRÙNG ĐƠN!\nĐơn [' + code + '] đã được đóng lúc ' + old.time + ' bởi ' + old.packer + '.\n\nNhấn OK nếu muốn quay đè video mới, nhấn Cancel để bỏ qua.');
+        const overwrite = confirm('⚠️ CẢNH BÁO TRÙNG ĐƠN!\nĐơn này đã được đóng trước đó.\n\nNhấn OK nếu muốn quay đè video mới, nhấn Cancel để bỏ qua.');
         if (!overwrite) return;
       }
-      const found = ordersDB[code];
+      const found = ordersDB.hasOwnProperty(code) ? Reflect.get(ordersDB, code) : null;
       if (!found) {
         playSirenAlert();
-        alert('❌ Không tìm thấy đơn hàng hoặc mã vận đơn: [' + code + ']');
+        alert('❌ Không tìm thấy đơn hàng hoặc mã vận đơn: ' + code);
         return;
       }
       activeOrder = JSON.parse(JSON.stringify(found));
@@ -496,15 +494,15 @@
       return;
     }
 
-    const item = activeOrder.items[code];
+    const item = activeOrder.items.hasOwnProperty(code) ? Reflect.get(activeOrder.items, code) : null;
     if (!item) {
       playSirenAlert();
-      alert('🚨 SAI SẢN PHẨM!\nMã [' + code + '] KHÔNG CÓ trong đơn hàng này! Vui lòng bỏ ra ngoài.');
+      alert('🚨 SAI SẢN PHẨM!\nMã ' + code + ' KHÔNG CÓ trong đơn hàng này! Vui lòng bỏ ra ngoài.');
       return;
     }
     if (item.scannedQty >= item.requiredQty) {
       playSirenAlert();
-      alert('⛔ DƯ SỐ LƯỢNG!\nSản phẩm [' + item.name + '] đã quét đủ ' + item.requiredQty + '/' + item.requiredQty + ' cái!');
+      alert('⛔ DƯ SỐ LƯỢNG!\nSản phẩm đã quét đủ ' + item.requiredQty + '/' + item.requiredQty + ' cái!');
       return;
     }
 
@@ -519,41 +517,40 @@
         rowEl.classList.add('done');
         qtyCell.style.color = '#059669';
       }
-const allMatched = Object.values(activeOrder.items).every(i => i.scannedQty === i.requiredQty);
-document.getElementById('btnFinishOrder').disabled = !(currentMode === 'RETURN' ? true : allMatched);
-} else {
-renderSkuTable();
-}
-}
----
+      const allMatched = Object.values(activeOrder.items).every(i => i.scannedQty === i.requiredQty);
+      document.getElementById('btnFinishOrder').disabled = !(currentMode === 'RETURN' ? true : allMatched);
+    } else {
+      renderSkuTable();
+    }
+  }
 
-### PHẦN 5/5: Mã JavaScript (Quay 30fps, Lưu ngầm Background Upload, PIN & Xóa dữ liệu)
-```html
   function renderSkuTable() {
     const tbody = document.getElementById('skuTableBody');
-    let html = '';
+    tbody.innerHTML = '';
     let allMatched = true;
     Object.values(activeOrder.items).forEach(item => {
       const isDone = item.scannedQty === item.requiredQty;
       if (!isDone) allMatched = false;
-      const giftTag = item.isGift ? ' <strong style="color:#db2777;">[QUÀ TẶNG]</strong>' : '';
-      const comboTag = item.isCombo ? ' <strong style="color:#7c3aed;">[COMBO]</strong>' : '';
-      html += '<tr id="row-' + item.barcode + '" class="' + (isDone ? 'done' : '') + '">' +
+      const tr = document.createElement('tr');
+      tr.id = 'row-' + item.barcode;
+      if (isDone) tr.className = 'done';
+      const giftTag = item.isGift ? ' <strong style="color:#db2777;">(QUÀ TẶNG)</strong>' : '';
+      const comboTag = item.isCombo ? ' <strong style="color:#7c3aed;">(COMBO)</strong>' : '';
+      tr.innerHTML =
         '<td style="font-family:monospace; font-weight:bold;">' + item.barcode + '</td>' +
         '<td>' + item.name + comboTag + giftTag + '</td>' +
         '<td style="text-align:center; font-weight:bold; font-size:15px;">' + item.requiredQty + '</td>' +
         '<td id="qty-' + item.barcode + '" style="text-align:center; font-weight:bold; font-size:15px; color:' + (isDone ? '#059669' : '#2563eb') + ';">' + item.scannedQty + '</td>' +
-        '<td style="text-align:right;"><button type="button" onclick="openBulkModal(\'' + item.barcode + '\')" class="btn btn-gray" style="padding:4px 10px; font-size:12px;">Nhập SL</button></td>' +
-        '</tr>';
+        '<td style="text-align:right;"><button type="button" onclick="openBulkModal(\'' + item.barcode + '\')" class="btn btn-gray" style="padding:4px 10px; font-size:12px;">Nhập SL</button></td>';
+      tbody.appendChild(tr);
     });
-    tbody.innerHTML = html;
     document.getElementById('btnFinishOrder').disabled = !(currentMode === 'RETURN' ? true : allMatched);
   }
 
   function openBulkModal(barcode) {
-    if (!activeOrder || !activeOrder.items[barcode]) return;
+    if (!activeOrder || !activeOrder.items.hasOwnProperty(barcode)) return;
     bulkTargetBarcode = barcode;
-    const item = activeOrder.items[barcode];
+    const item = Reflect.get(activeOrder.items, barcode);
     document.getElementById('bulkSkuLabel').innerText = item.barcode + ' - ' + item.name + ' (Yêu cầu: ' + item.requiredQty + ')';
     const input = document.getElementById('bulkQtyInput');
     input.value = item.requiredQty;
@@ -568,7 +565,7 @@ renderSkuTable();
 
   function confirmBulkQty() {
     const val = parseInt(document.getElementById('bulkQtyInput').value, 10);
-    const item = activeOrder.items[bulkTargetBarcode];
+    const item = Reflect.get(activeOrder.items, bulkTargetBarcode);
     if (isNaN(val) || val < 0) return alert('Số lượng không hợp lệ!');
     if (val > item.requiredQty) {
       playSirenAlert();
@@ -580,7 +577,7 @@ renderSkuTable();
     renderSkuTable();
   }
 
-    function startRecording() {
+  function startRecording() {
     const canvas = document.getElementById('recordingCanvas');
     const stream = canvas.captureStream(30);
     recordedChunks = new Array();
@@ -609,10 +606,9 @@ renderSkuTable();
         const reader = new FileReader();
         reader.readAsDataURL(blob);
         reader.onloadend = () => {
-  const parts = reader.result.split(',');
-  resolve(parts.length > 1 ? parts.pop() : null);
-};
-
+          const parts = reader.result.split(',');
+          resolve(parts.length > 1 ? parts.pop() : null);
+        };
       };
       mediaRecorder.stop();
       isRecording = false;
@@ -620,7 +616,6 @@ renderSkuTable();
       document.getElementById('recIndicator').classList.remove('rec');
     });
   }
-
   async function finishAndSaveOrder(isForceShortage = false) {
     if (!activeOrder || isSavingOrder) return;
 
@@ -635,7 +630,7 @@ renderSkuTable();
     if (currentMode === 'PACK' && missingItems.length > 0) {
       if (!isForceShortage) {
         playSirenAlert();
-        alert('🚨 ĐƠN HÀNG ĐANG THIẾU SẢN PHẨM!\n\n' + missingItems.join('\n') + '\n\nVui lòng quét đủ hàng hoặc bấm nút [⚠️ Lưu Thiếu (Cần PIN)].');
+        alert('🚨 ĐƠN HÀNG ĐANG THIẾU SẢN PHẨM!\n\n' + missingItems.join('\n') + '\n\nVui lòng quét đủ hàng hoặc bấm nút Lưu Thiếu (Cần PIN).');
         return;
       }
       playSirenAlert();
@@ -649,7 +644,7 @@ renderSkuTable();
         alert('❌ Bắt buộc phải có ghi chú lý do mới được lưu!');
         return;
       }
-      overrideNote = '[DUYỆT XUẤT THIẾU: ' + reason.trim() + ']';
+      overrideNote = '(DUYỆT XUẤT THIẾU: ' + reason.trim() + ')';
     }
 
     isSavingOrder = true;
@@ -684,7 +679,7 @@ renderSkuTable();
     };
 
     const nowTimeStr = new Date().toLocaleString('vi-VN');
-    packedOrdersDB[activeOrder.scanKey] = { time: nowTimeStr, packer: packerName };
+    Reflect.set(packedOrdersDB, activeOrder.scanKey, { time: nowTimeStr, packer: packerName });
     const newHistoryItem = {
       time: nowTimeStr,
       source: activeOrder.source,
@@ -714,10 +709,10 @@ renderSkuTable();
           newHistoryItem.videoUrl = result.videoUrl;
           newHistoryItem.time = result.time;
         } else {
-          alert('⚠️ Lỗi lưu ngầm đơn [' + payload.scanKey + ']: ' + result.message);
+          alert('⚠️ Lỗi lưu ngầm đơn ' + payload.scanKey + ': ' + result.message);
         }
       })
-      .catch(() => alert('⚠️ Mất mạng khi đẩy video đơn [' + payload.scanKey + ']!'))
+      .catch(() => alert('⚠️ Mất mạng khi đẩy video đơn ' + payload.scanKey + '!'))
       .finally(() => {
         uploadQueueCount--;
         updateUploadStatus();
@@ -780,7 +775,7 @@ renderSkuTable();
   }
 
   async function deleteHistoryRow(time, tracking, orderId) {
-    if (!confirm('Xác nhận xóa lịch sử đơn [' + (tracking || orderId) + '] và chuyển video vào thùng rác Drive?')) return;
+    if (!confirm('Xác nhận xóa lịch sử đơn ' + (tracking || orderId) + ' và chuyển video vào thùng rác Drive?')) return;
     try {
       const res = await fetch(API_URL, {
         method: 'POST',
@@ -822,45 +817,48 @@ renderSkuTable();
     if (!confirm(msg)) return;
     try {
       const res = await fetch(API_URL, {
-method: 'POST',
-body: JSON.stringify({ mode: 'CLEAR_ORDERS', target: target })
-});
-const data = await res.json();
-if (data.status === 'success') {
-alert('✅ Đã dọn dẹp xong ' + data.deletedCount + ' dòng dữ liệu!');
-syncData();
-}
-} catch (e) {
-alert('Lỗi kết nối khi xóa dữ liệu đơn hàng!');
-}
-}
-function exportHistoryToCSV() {
-let csv = '\uFEFFThời gian đóng,Nguồn đơn,Mã vận đơn,Mã đơn hàng,Chi tiết SKU & SL,Tổng SL,Người đóng,Thời lượng (s),Link Video\n';
-historyList.forEach(r => {
-csv += '"' + r.time + '","' + r.source + '","' + r.tracking + '","' + r.orderId + '","' + r.itemsSummary + '","' + r.totalQty + '","' + r.packer + '","' + r.duration + '","' + r.videoUrl + '"\n';
-});
-const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-const link = document.createElement('a');
-link.href = URL.createObjectURL(blob);
-link.download = 'BaoCao_DongGoi_' + new Date().toISOString().slice(0,10) + '.csv';
-link.click();
-}
-function playBeep(type) {
-try {
-const ctx = getAudioCtx();
-const osc = ctx.createOscillator();
-const gain = ctx.createGain();
-osc.connect(gain);
-gain.connect(ctx.destination);
-osc.frequency.value = type === 'success' ? 880 : 520;
-gain.gain.setValueAtTime(0.15, ctx.currentTime);
-osc.start();
-osc.stop(ctx.currentTime + 0.1);
-} catch (e) {}
-}
-function playSirenAlert() {
-try {
-const ctx = getAudioCtx();
+        method: 'POST',
+        body: JSON.stringify({ mode: 'CLEAR_ORDERS', target: target })
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        alert('✅ Đã dọn dẹp xong ' + data.deletedCount + ' dòng dữ liệu!');
+        syncData();
+      }
+    } catch (e) {
+      alert('Lỗi kết nối khi xóa dữ liệu đơn hàng!');
+    }
+  }
+
+  function exportHistoryToCSV() {
+    let csv = '\uFEFFThời gian đóng,Nguồn đơn,Mã vận đơn,Mã đơn hàng,Chi tiết SKU & SL,Tổng SL,Người đóng,Thời lượng (s),Link Video\n';
+    historyList.forEach(r => {
+      csv += '"' + r.time + '","' + r.source + '","' + r.tracking + '","' + r.orderId + '","' + r.itemsSummary + '","' + r.totalQty + '","' + r.packer + '","' + r.duration + '","' + r.videoUrl + '"\n';
+    });
+    const blob = new Blob(new Array(csv), { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'BaoCao_DongGoi_' + new Date().toISOString().slice(0,10) + '.csv';
+    link.click();
+  }
+
+  function playBeep(type) {
+    try {
+      const ctx = getAudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = type === 'success' ? 880 : 520;
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.1);
+    } catch (e) {}
+  }
+
+  function playSirenAlert() {
+    try {
+      const ctx = getAudioCtx();
 const delays = new Array(0, 0.22, 0.44);
 delays.forEach(delay => {
 const osc = ctx.createOscillator();
