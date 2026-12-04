@@ -319,7 +319,7 @@
       alert('Không thể khởi tạo bộ nhớ hàng đợi trên trình duyệt. Vui lòng không đóng trang trước khi lưu video.');
     }
     window.addEventListener('online', processUploadQueue);
-    window.setInterval(processUploadQueue, 15000);
+    window.setInterval(processUploadQueue, 30000);
     await loadCameraList();
     if (API_URL) {
       syncData();
