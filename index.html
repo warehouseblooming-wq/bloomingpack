@@ -651,17 +651,22 @@
     closeBulkModal();
     renderSkuTable();
   }
-  function startRecording() {
+    function startRecording() {
     const canvas = document.getElementById('recordingCanvas');
-    const stream = canvas.captureStream(30);
+    // Tối ưu 24fps thay vì 30fps để giảm 20% dung lượng mà vẫn mượt mà
+    const stream = canvas.captureStream(24);
     recordedChunks = [];
     try {
-      mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1000000 });
+      // Bitrate 750kbps: Đủ sắc nét để soi rõ mã vạch/hạn sử dụng, upload lên Drive siêu nhanh
+      mediaRecorder = new MediaRecorder(stream, { 
+        mimeType: 'video/webm;codecs=vp8', 
+        videoBitsPerSecond: 750000 
+      });
     } catch (e) {
       mediaRecorder = new MediaRecorder(stream);
     }
     mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
-    mediaRecorder.start();
+    mediaRecorder.start(1000); // Gom dữ liệu mỗi 1 giây giúp tránh tràn RAM với đơn đóng gói lâu
     isRecording = true;
     recordStartTime = Date.now();
     document.getElementById('recIndicator').classList.add('rec');
