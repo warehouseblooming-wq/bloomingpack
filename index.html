@@ -877,6 +877,21 @@ function blobToBase64(blob) {
       statusEl.innerText = navigator.onLine ? '🟢 Đã đồng bộ' : '🔴 Mất kết nối';
     }
   }
+  let isUploadingQueue = false;
+
+  function updateQueueUI(count) {
+    const box = document.getElementById('queueStatusBox');
+    const txt = document.getElementById('queueText');
+    if (box && txt) {
+      if (count > 0) {
+        box.classList.remove('hidden');
+        txt.textContent = '⏳ Chờ gửi: ' + count + ' đơn';
+      } else {
+        box.classList.add('hidden');
+      }
+    }
+  }
+
   const DB_NAME = 'SwiftPackQueueDB';
   const STORE_NAME = 'pendingUploads';
 
