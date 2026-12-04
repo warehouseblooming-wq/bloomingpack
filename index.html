@@ -308,24 +308,21 @@
     return sharedAudioCtx;
   }
 
-  window.onload = async function() {
+    window.onload = async function() {
     document.getElementById('apiUrlInput').value = API_URL;
-    try {
-      await openQueueDB();
-      await refreshQueueCount();
-      await processUploadQueue();
-    } catch (queueError) {
-      console.error('Không khởi tạo được hàng đợi IndexedDB:', queueError);
-      alert('Không thể khởi tạo bộ nhớ hàng đợi trên trình duyệt. Vui lòng không đóng trang trước khi lưu video.');
-    }
-    window.addEventListener('online', processUploadQueue);
-    window.setInterval(processUploadQueue, 30000);
     await loadCameraList();
+    const pendingTasks = await getAllQueuedTasks();
+    updateQueueUI(pendingTasks.length);
+
     if (API_URL) {
-      syncData();
+      await syncData(true);
+      if (pendingTasks.length > 0) processUploadQueue();
     } else {
       switchTab('settings');
     }
+
+    // Giãn cách 45 giây để video 720p có đủ thời gian tải lên Drive mà không bị gọi đúp
+    setInterval(processUploadQueue, 45000);
 
     const scanInput = document.getElementById('mainScanInput');
     scanInput.addEventListener('keypress', function(e) {
@@ -337,6 +334,7 @@
       }
     });
   };
+
 
   function switchTab(tab) {
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
@@ -880,63 +878,54 @@ function blobToBase64(blob) {
     }
   }
 
-  async function processUploadQueue() {
-    if (isProcessingQueue || !API_URL || !navigator.onLine) {
-      await refreshQueueCount();
-      return;
-    }
-    isProcessingQueue = true;
+   async function processUploadQueue() {
+    if (isUploadingQueue || !API_URL) return;
+    const tasks = await getAllQueuedTasks();
+    updateQueueUI(tasks.length);
+    if (tasks.length === 0) return;
+
+    isUploadingQueue = true;
     try {
-      let jobs = await getAllQueueJobs();
-      jobs.sort((a, b) => String(a.queuedAt || '').localeCompare(String(b.queuedAt || '')));
-      for (const job of jobs) {
-        if (!navigator.onLine) break;
-        job.status = 'uploading';
-        await putQueueJob(job);
-        await refreshQueueCount();
+      for (let i = 0; i < tasks.length; i++) {
+        const task = tasks.at(i);
         try {
-          // Chuyển Blob thành Base64 trong lúc upload nền
-const uploadPayload = Object.assign({}, job);
+          const res = await fetch(API_URL, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(task.payload)
+          });
 
-if (job.videoBlob instanceof Blob) {
-  uploadPayload.videoBase64 = await blobToBase64(job.videoBlob);
-}
-
-delete uploadPayload.videoBlob;
-
-const response = await fetch(API_URL, {
-  method: 'POST',
-  body: JSON.stringify(uploadPayload)
-});
-          const result = await response.json();
-          if (!response.ok || result.status !== 'success') {
-            throw new Error(result.message || ('HTTP ' + response.status));
+          const rawText = await res.text();
+          let result = null;
+          try {
+            result = JSON.parse(rawText);
+          } catch (parseErr) {
+            console.error('Phản hồi không phải JSON hợp lệ từ Apps Script:', rawText);
+            break;
           }
-          const row = historyList.find(item => item.requestId === job.requestId);
-          if (row) {
-            row.videoUrl = result.videoUrl || '';
-            row.time = result.time || row.time;
-            row.queueStatus = 'success';
+
+          if (result && result.status === 'success') {
+            await removeQueuedTask(task.id);
+            const remaining = await getAllQueuedTasks();
+            updateQueueUI(remaining.length);
+            if (remaining.length === 0) {
+              await syncData(false);
+            }
+          } else {
+            console.error('Lỗi server khi lưu đơn:', result ? result.message : 'Không rõ nguyên nhân');
+            break;
           }
-          await deleteQueueJob(job.requestId);
-          await refreshQueueCount();
-          renderHistoryTable();
-        } catch (uploadError) {
-          job.status = 'pending';
-          job.lastError = String(uploadError && uploadError.message || uploadError);
-          job.lastAttemptAt = new Date().toISOString();
-          await putQueueJob(job);
-          console.warn('Đơn vẫn nằm trong hàng đợi:', job.scanKey, job.lastError);
-          break; // Không vượt đơn lỗi để bảo toàn thứ tự gửi.
+        } catch (err) {
+          console.warn('Mất kết nối hoặc đang chờ mạng, giữ nguyên video trong hàng đợi:', err);
+          break;
         }
       }
-    } catch (queueError) {
-      console.error('Lỗi xử lý hàng đợi:', queueError);
     } finally {
-      isProcessingQueue = false;
-      await refreshQueueCount();
+      isUploadingQueue = false;
     }
   }
+
 
   function resetCurrentOrder() {
     if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
