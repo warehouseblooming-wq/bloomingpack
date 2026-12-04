@@ -1148,4 +1148,55 @@
       alert('Lỗi kết nối khi xóa dữ liệu đơn hàng!');
     }
   }
+  function exportHistoryToCSV() {
+    const headers = ['Loại', 'Thời gian', 'Nguồn', 'Mã vận đơn', 'Mã đơn hàng', 'Chi tiết SKU & SL', 'Tổng SL', 'Người xử lý', 'Thời lượng (s)', 'Trạng thái hoàn', 'Ghi chú hoàn', 'Link Video'];
+    const quote = value => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
+    let csv = '\uFEFF' + headers.map(quote).join(',') + '\n';
+    historyList.forEach(r => {
+      const row = [r.type || 'PACK', r.time, r.source, r.tracking, r.orderId, r.itemsSummary, r.totalQty, r.packer, r.duration, r.returnStatus, r.returnNote, r.videoUrl];
+      csv += row.map(quote).join(',') + '\n';
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'SwiftTrack_' + new Date().toISOString().slice(0,10) + '.csv';
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+
+  function playBeep(type) {
+    try {
+      const ctx = getAudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = type === 'success' ? 880 : 520;
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.1);
+    } catch (e) {}
+  }
+
+  function playSirenAlert() {
+    try {
+      const ctx = getAudioCtx();
+      const delays = [0, 0.22, 0.44];
+      delays.forEach(delay => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(650, ctx.currentTime + delay);
+        osc.frequency.linearRampToValueAtTime(950, ctx.currentTime + delay + 0.16);
+        gain.gain.setValueAtTime(0.3, ctx.currentTime + delay);
+        osc.start(ctx.currentTime + delay);
+        osc.stop(ctx.currentTime + delay + 0.18);
+      });
+    } catch (e) {}
+  }
+</script>
+</body>
+</html>
 
