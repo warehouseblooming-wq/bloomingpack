@@ -461,22 +461,47 @@
     await startWebcamStream(deviceId);
   }
 
+    // 1. NÂNG CẤP LUỒNG CAMERA: ÉP CHUẨN HD 720P & LẤY NÉT TỰ ĐỘNG LIÊN TỤC
   async function startWebcamStream(deviceId) {
     if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
     try {
-      const constraints = {
-        video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false
+      const videoConstraints = {
+        width: { min: 1280, ideal: 1280 },
+        height: { min: 720, ideal: 720 },
+        frameRate: { ideal: 24, max: 30 }
       };
-      mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (deviceId) {
+        videoConstraints.deviceId = { exact: deviceId };
+      }
+
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false
+      });
+
+      // Kích hoạt chế độ lấy nét tự động liên tục (Continuous Autofocus) nếu camera hỗ trợ
+      const videoTrack = mediaStream.getVideoTracks()[0];
+      if (videoTrack && videoTrack.getCapabilities) {
+        const caps = videoTrack.getCapabilities();
+        const advanced = [];
+        if (caps.focusMode && caps.focusMode.includes('continuous')) {
+          advanced.push({ focusMode: 'continuous' });
+        }
+        if (advanced.length > 0) {
+          videoTrack.applyConstraints({ advanced: advanced }).catch(() => {});
+        }
+      }
+
       const video = document.getElementById('webcamPreview');
       video.srcObject = mediaStream;
       await video.play();
 
       const canvas = document.getElementById('recordingCanvas');
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { alpha: false }); // Tắt kênh trong suốt giúp tăng tốc độ vẽ và độ nét
       canvas.width = 1280;
       canvas.height = 720;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       if (!isCanvasLoopRunning) {
         isCanvasLoopRunning = true;
@@ -487,21 +512,70 @@
             ctx.fillStyle = '#000000';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
           }
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-          ctx.fillRect(0, 0, canvas.width, 48);
+
+          // Thanh thông tin Watermark sắc nét ở góc trên
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+          ctx.fillRect(0, 0, canvas.width, 46);
           ctx.fillStyle = '#ffffff';
-          ctx.font = 'bold 20px monospace';
+          ctx.font = 'bold 20px Consolas, monospace';
           const nowStr = new Date().toLocaleString('vi-VN');
-          const info = activeOrder ? ('MÃ ĐƠN: ' + activeOrder.scanKey + ' | NV: ' + document.getElementById('packerName').value) : 'CHỜ QUÉT MÃ ĐƠN...';
-          ctx.fillText(nowStr + '  |  ' + info, 20, 32);
+          const info = activeOrder
+            ? ('MA DON: ' + activeOrder.scanKey + '  |  NV: ' + document.getElementById('packerName').value)
+            : 'CHO QUET MA DON...';
+          ctx.fillText(nowStr + '   |   ' + info, 20, 30);
+
           requestAnimationFrame(drawFrame);
         }
         drawFrame();
       }
     } catch (err) {
-      console.error('Lỗi khởi động Camera:', err);
+      console.error('Lỗi khởi động Camera HD, thử lùi về cấu hình tiêu chuẩn:', err);
+      // Dự phòng nếu webcam cũ không hỗ trợ chuẩn 1280x720 cứng
+      if (deviceId) {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId } }, audio: false });
+        const video = document.getElementById('webcamPreview');
+        video.srcObject = mediaStream;
+        await video.play();
+      }
     }
   }
+
+  // 2. NÂNG CẤP GHI HÌNH: BITRATE 2.5 MBPS + CODEC VP9 SIÊU NÉT
+  function startRecording() {
+    const canvas = document.getElementById('recordingCanvas');
+    const stream = canvas.captureStream(24); // 24fps ổn định, không giật khung hình
+    recordedChunks = [];
+
+    // Ưu tiên VP9 (nén thông minh giữ chi tiết chữ cực tốt), dự phòng VP8
+    const mimeTypes = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm'
+    ];
+    const selectedMime = mimeTypes.find(type => MediaRecorder.isTypeSupported(type)) || '';
+
+    try {
+      const options = { videoBitsPerSecond: 2500000 }; // 2.5 Mbps: Đọc rõ mã vạch & số lô/HSD
+      if (selectedMime) options.mimeType = selectedMime;
+      mediaRecorder = new MediaRecorder(stream, options);
+    } catch (e) {
+      mediaRecorder = new MediaRecorder(stream);
+    }
+
+    mediaRecorder.ondataavailable = e => {
+      if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+    };
+    mediaRecorder.start(1000);
+    isRecording = true;
+    recordStartTime = Date.now();
+    document.getElementById('recIndicator').classList.add('rec');
+    document.getElementById('recStatusText').innerText = 'ĐANG GHI HÌNH (HD)';
+    timerInterval = setInterval(() => {
+      const sec = Math.floor((Date.now() - recordStartTime) / 1000);
+      document.getElementById('recTimer').innerText = String(Math.floor(sec/60)).padStart(2,'0') + ':' + String(sec%60).padStart(2,'0');
+    }, 1000);
+  }
+
   function handleBarcodeScan(code) {
     const cleanCode = String(code || '').trim();
     if (!cleanCode) return;
@@ -651,33 +725,7 @@
     closeBulkModal();
     renderSkuTable();
   }
-    function startRecording() {
-    const canvas = document.getElementById('recordingCanvas');
-    // Tối ưu 24fps thay vì 30fps để giảm 20% dung lượng mà vẫn mượt mà
-    const stream = canvas.captureStream(24);
-    recordedChunks = [];
-    try {
-      // Bitrate 750kbps: Đủ sắc nét để soi rõ mã vạch/hạn sử dụng, upload lên Drive siêu nhanh
-      mediaRecorder = new MediaRecorder(stream, { 
-        mimeType: 'video/webm;codecs=vp8', 
-        videoBitsPerSecond: 750000 
-      });
-    } catch (e) {
-      mediaRecorder = new MediaRecorder(stream);
-    }
-    mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
-    mediaRecorder.start(1000); // Gom dữ liệu mỗi 1 giây giúp tránh tràn RAM với đơn đóng gói lâu
-    isRecording = true;
-    recordStartTime = Date.now();
-    document.getElementById('recIndicator').classList.add('rec');
-    document.getElementById('recStatusText').innerText = 'ĐANG GHI HÌNH';
-    timerInterval = setInterval(() => {
-      const sec = Math.floor((Date.now() - recordStartTime) / 1000);
-      document.getElementById('recTimer').innerText = String(Math.floor(sec/60)).padStart(2,'0') + ':' + String(sec%60).padStart(2,'0');
-    }, 1000);
-  }
-
-  function stopRecordingAndGetBlob() {
+      function stopRecordingAndGetBlob() {
     return new Promise((resolve, reject) => {
       if (!mediaRecorder || mediaRecorder.state === 'inactive') {
         return resolve(recordedChunks.length ? new Blob(recordedChunks, { type: 'video/webm' }) : null);
