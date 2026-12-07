@@ -1249,6 +1249,47 @@
       });
     } catch (e) {}
   }
+  <script>
+(function () {
+  const WMS_BASE_URL = 'https://wms-blooming.onrender.com/';
+
+  // Tạo nút Kéo đơn sạch từ WMS ở góc dưới bên trái SwiftPack
+  window.addEventListener('DOMContentLoaded', () => {
+    const btn = document.createElement('button');
+    btn.textContent = '⬇️ Kéo đơn đã quy đổi từ WMS';
+    btn.style.cssText =
+      'position:fixed; bottom:14px; left:14px; z-index:99999; padding:9px 14px; ' +
+      'border:none; border-radius:8px; background:#1d4ed8; color:#fff; font-weight:700; ' +
+      'font-size:12px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,0.22);';
+    btn.onclick = () => window.pullCleanOrdersFromWms();
+    document.body.appendChild(btn);
+  });
+
+  window.pullCleanOrdersFromWms = async function () {
+    try {
+      const res = await fetch(WMS_BASE_URL + '/api/wms/outbound/swiftpack-feed');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Lỗi kết nối WMS');
+
+      window.wmsCleanOrders = data.orders || [];
+      alert('✅ Đã nhận ' + window.wmsCleanOrders.length + ' đơn hàng đã tách combo & quy đổi SKU từ WMS!');
+      // Nếu SwiftPack có hàm render danh sách đơn, tự động gọi tại đây
+      if (typeof window.onWmsOrdersLoaded === 'function') {
+        window.onWmsOrdersLoaded(window.wmsCleanOrders);
+      }
+    } catch (e) {
+      alert('❌ Lỗi kéo đơn từ WMS: ' + e.message);
+    }
+  };
+
+  window.markOrderShippedOnWms = async function (wmsOrderId) {
+    try {
+      await fetch(WMS_BASE_URL + '/api/wms/outbound/pack/' + wmsOrderId + '/complete', { method: 'POST' });
+    } catch (e) {
+      console.error('[WMS Shipped Sync Error]', e);
+    }
+  };
+})();
 </script>
 </body>
 </html>
